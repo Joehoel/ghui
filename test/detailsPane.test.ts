@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { PullRequestComment, PullRequestItem } from "../src/domain.ts"
-import { bodyPreview, getDetailHeaderHeight, getDetailJunctionRows, getScrollableDetailBodyHeight, truncateConversationPath } from "../src/ui/DetailsPane.tsx"
+import { bodyPreview, getDetailHeaderHeight, getDetailJunctionRows, truncateConversationPath } from "../src/ui/DetailsPane.tsx"
 
 const pullRequest = (body: string): PullRequestItem => ({
 	repository: "owner/repo",
@@ -101,19 +101,15 @@ describe("detail pane junction rows", () => {
 	test("does not reserve comments space while loading or empty", () => {
 		const pr = pullRequest("Line A\nLine B")
 		const baseJunctionRows = getDetailJunctionRows({ pullRequest: pr, paneWidth: 60 })
-		const baseBodyHeight = getScrollableDetailBodyHeight(pr, 58)
 
 		expect(getDetailJunctionRows({ pullRequest: pr, paneWidth: 60, comments: [], commentsStatus: "loading" })).toEqual(baseJunctionRows)
 		expect(getDetailJunctionRows({ pullRequest: pr, paneWidth: 60, comments: [], commentsStatus: "ready" })).toEqual(baseJunctionRows)
-		expect(getScrollableDetailBodyHeight(pr, 58)).toBe(baseBodyHeight)
 	})
 
-	test("comment metadata does not grow header or body height", () => {
+	test("comment metadata does not grow header height", () => {
 		const pr = pullRequest("Line A\nLine B")
 		const baseHeaderHeight = getDetailHeaderHeight(pr, 60, true)
-		const baseBodyHeight = getScrollableDetailBodyHeight(pr, 58)
 
 		expect(getDetailHeaderHeight(pr, 60, true, comments, "ready")).toBe(baseHeaderHeight)
-		expect(getScrollableDetailBodyHeight(pr, 58)).toBe(baseBodyHeight)
 	})
 })

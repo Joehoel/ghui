@@ -144,17 +144,16 @@ import {
 	verticalDiffAnchor,
 } from "./ui/diff.js"
 import {
-	DETAIL_BODY_SCROLL_LIMIT,
 	DetailBody,
 	DetailHeader,
 	DetailPlaceholder,
 	DetailsPane,
 	getDetailHeaderHeight,
 	getDetailJunctionRows,
-	getScrollableDetailBodyHeight,
 	type DetailCommentsStatus,
 	type DetailPlaceholderContent,
 } from "./ui/DetailsPane.js"
+import { createMarkdownSyntaxStyle } from "./ui/markdownStyle.js"
 import { FooterHints, RetryProgress } from "./ui/FooterHints.js"
 import { LoadingLogoPane } from "./ui/LoadingLogo.js"
 import { SplitPane } from "./ui/paneLayout.js"
@@ -323,6 +322,7 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 	const setPullRequestDiffCache = useAtomSet(pullRequestDiffCacheAtom)
 	const [activeModal, setActiveModal] = useAtom(activeModalAtom)
 	const themeId = useAtomValue(themeIdAtom)
+	const markdownSyntaxStyle = useMemo(() => createMarkdownSyntaxStyle(), [themeId, systemThemeGeneration])
 	const closeActiveModal = () => setActiveModal(initialModal)
 	const labelModalActive = Modal.$is("Label")(activeModal)
 	const closeModalActive = Modal.$is("Close")(activeModal)
@@ -2187,13 +2187,7 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 	const fullscreenContentWidth = Math.max(24, contentWidth - 2)
 	const fullscreenBodyLines = Math.max(8, terminalHeight - 8)
 	const fullscreenDetailHeaderHeight = getDetailHeaderHeight(selectedPullRequest, contentWidth, isWideLayout, selectedComments, selectedCommentsStatus)
-	const fullscreenDetailBodyViewportHeight = Math.max(1, wideBodyHeight - fullscreenDetailHeaderHeight)
-	const fullscreenDetailBodyHeight = getScrollableDetailBodyHeight(selectedPullRequest, fullscreenContentWidth)
-	const fullscreenDetailBodyScrollable = fullscreenDetailBodyHeight > fullscreenDetailBodyViewportHeight
 	const wideDetailHeaderHeight = getDetailHeaderHeight(selectedPullRequest, rightPaneWidth, true, selectedComments, selectedCommentsStatus)
-	const wideDetailBodyViewportHeight = Math.max(1, wideBodyHeight - wideDetailHeaderHeight)
-	const wideDetailBodyHeight = getScrollableDetailBodyHeight(selectedPullRequest, rightContentWidth)
-	const wideDetailBodyScrollable = wideDetailBodyHeight > wideDetailBodyViewportHeight
 	const narrowPullRequestListHeight = Math.max(1, Math.ceil((wideBodyHeight - 1) / 2))
 	const narrowDetailsPaneHeight = Math.max(1, wideBodyHeight - narrowPullRequestListHeight - 1)
 	const narrowRepoListHeight = narrowPullRequestListHeight
@@ -2202,7 +2196,6 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 	const narrowIssueDetailHeight = narrowDetailsPaneHeight
 	const narrowPreviewHeaderHeight = getDetailHeaderHeight(selectedPullRequest, contentWidth, false, selectedComments, selectedCommentsStatus)
 	const narrowPreviewBodyHeight = Math.max(1, narrowDetailsPaneHeight - narrowPreviewHeaderHeight)
-	const narrowPreviewBodyScrollable = getScrollableDetailBodyHeight(selectedPullRequest, fullscreenContentWidth) > narrowPreviewBodyHeight
 	const pullRequestFilterBarHeight = pullRequestActiveFilterLabel ? ACTIVE_FILTER_BAR_HEIGHT : 0
 	const widePullRequestListHeight = Math.max(1, wideBodyHeight - pullRequestFilterBarHeight)
 	const narrowPullRequestRowsHeight = Math.max(1, narrowPullRequestListHeight - pullRequestFilterBarHeight)
@@ -2445,7 +2438,7 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 					paneWidth={contentWidth}
 					height={wideBodyHeight}
 					loadingIndicator={loadingIndicator}
-					themeGeneration={systemThemeGeneration}
+					syntaxStyle={markdownSyntaxStyle}
 				/>
 			) : diffFullView ? (
 				<PullRequestDiffPane
@@ -2508,30 +2501,18 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 								comments={selectedComments}
 								commentsStatus={selectedCommentsStatus}
 							/>
-							<scrollbox ref={detailScrollRef} focusable={false} flexGrow={1} verticalScrollbarOptions={{ visible: fullscreenDetailBodyScrollable }}>
+							<scrollbox ref={detailScrollRef} focusable={false} flexGrow={1} verticalScrollbarOptions={{ visible: true }}>
 								<DetailBody
 									pullRequest={selectedPullRequest}
 									contentWidth={fullscreenContentWidth}
 									bodyLines={fullscreenBodyLines}
-									bodyLineLimit={DETAIL_BODY_SCROLL_LIMIT}
 									loadingIndicator={loadingIndicator}
-									themeId={themeId}
-									themeGeneration={systemThemeGeneration}
-									onLinkOpen={openInlineLink}
+									syntaxStyle={markdownSyntaxStyle}
 								/>
 							</scrollbox>
 						</>
 					) : (
-						<DetailsPane
-							pullRequest={null}
-							contentWidth={fullscreenContentWidth}
-							paneWidth={contentWidth}
-							placeholderContent={detailPlaceholderContent}
-							loadingIndicator={loadingIndicator}
-							themeId={themeId}
-							themeGeneration={systemThemeGeneration}
-							onLinkOpen={openInlineLink}
-						/>
+						<DetailsPane paneWidth={contentWidth} placeholderContent={detailPlaceholderContent} />
 					)}
 				</box>
 			) : isWideLayout ? (
@@ -2591,16 +2572,13 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 									comments={selectedComments}
 									commentsStatus={selectedCommentsStatus}
 								/>
-								<scrollbox ref={detailPreviewScrollRef} flexGrow={1} verticalScrollbarOptions={{ visible: wideDetailBodyScrollable }}>
+								<scrollbox ref={detailPreviewScrollRef} flexGrow={1} verticalScrollbarOptions={{ visible: true }}>
 									<DetailBody
 										pullRequest={selectedPullRequest}
 										contentWidth={rightContentWidth}
 										bodyLines={wideDetailLines}
-										bodyLineLimit={DETAIL_BODY_SCROLL_LIMIT}
 										loadingIndicator={loadingIndicator}
-										themeId={themeId}
-										themeGeneration={systemThemeGeneration}
-										onLinkOpen={openInlineLink}
+										syntaxStyle={markdownSyntaxStyle}
 									/>
 								</scrollbox>
 							</>
@@ -2634,30 +2612,18 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 								comments={selectedComments}
 								commentsStatus={selectedCommentsStatus}
 							/>
-							<scrollbox ref={detailScrollRef} focusable={false} flexGrow={1} verticalScrollbarOptions={{ visible: fullscreenDetailBodyScrollable }}>
+							<scrollbox ref={detailScrollRef} focusable={false} flexGrow={1} verticalScrollbarOptions={{ visible: true }}>
 								<DetailBody
 									pullRequest={selectedPullRequest}
 									contentWidth={fullscreenContentWidth}
 									bodyLines={fullscreenBodyLines}
-									bodyLineLimit={DETAIL_BODY_SCROLL_LIMIT}
 									loadingIndicator={loadingIndicator}
-									themeId={themeId}
-									themeGeneration={systemThemeGeneration}
-									onLinkOpen={openInlineLink}
+									syntaxStyle={markdownSyntaxStyle}
 								/>
 							</scrollbox>
 						</>
 					) : (
-						<DetailsPane
-							pullRequest={null}
-							contentWidth={fullscreenContentWidth}
-							paneWidth={contentWidth}
-							placeholderContent={detailPlaceholderContent}
-							loadingIndicator={loadingIndicator}
-							themeId={themeId}
-							themeGeneration={systemThemeGeneration}
-							onLinkOpen={openInlineLink}
-						/>
+						<DetailsPane paneWidth={contentWidth} placeholderContent={detailPlaceholderContent} />
 					)}
 				</box>
 			) : (
@@ -2703,31 +2669,19 @@ export const App = ({ systemThemeGeneration = 0 }: AppProps) => {
 									focusable={false}
 									height={narrowPreviewBodyHeight}
 									flexGrow={0}
-									verticalScrollbarOptions={{ visible: narrowPreviewBodyScrollable }}
+									verticalScrollbarOptions={{ visible: true }}
 								>
 									<DetailBody
 										pullRequest={selectedPullRequest}
 										contentWidth={fullscreenContentWidth}
 										bodyLines={narrowPreviewBodyHeight}
-										bodyLineLimit={DETAIL_BODY_SCROLL_LIMIT}
 										loadingIndicator={loadingIndicator}
-										themeId={themeId}
-										themeGeneration={systemThemeGeneration}
-										onLinkOpen={openInlineLink}
+										syntaxStyle={markdownSyntaxStyle}
 									/>
 								</scrollbox>
 							</>
 						) : (
-							<DetailsPane
-								pullRequest={null}
-								contentWidth={fullscreenContentWidth}
-								paneWidth={contentWidth}
-								placeholderContent={detailPlaceholderContent}
-								loadingIndicator={loadingIndicator}
-								themeId={themeId}
-								themeGeneration={systemThemeGeneration}
-								onLinkOpen={openInlineLink}
-							/>
+							<DetailsPane paneWidth={contentWidth} placeholderContent={detailPlaceholderContent} />
 						)}
 					</box>
 				</box>

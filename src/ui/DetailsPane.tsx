@@ -1,21 +1,18 @@
-import { TextAttributes, type BoxRenderable, type MouseEvent } from "@opentui/core"
-import { useRenderer } from "@opentui/react"
-import { Fragment, useEffect, useMemo, useState } from "react"
+import { TextAttributes, type SyntaxStyle } from "@opentui/core"
+import { Fragment, useMemo } from "react"
 import { formatRelativeDate } from "../date.js"
 import type { CheckItem, PullRequestComment, PullRequestItem, PullRequestLabel } from "../domain.js"
-import { colors, type ThemeId } from "./colors.js"
-import { commentCountText, CommentSegmentsLine, type CommentSegment } from "./comments.js"
+import { colors } from "./colors.js"
+import { commentCountText, type CommentSegment } from "./comments.js"
 import { diffStatText } from "./diff.js"
 import { DiffStats } from "./diffStats.js"
-import { collectUrlPositions, findUrlAt, inlineSegments, type InlinePalette } from "./inlineSegments.js"
+import { inlineSegments, type InlinePalette } from "./inlineSegments.js"
 import { LabelChips, labelChipRows } from "./LabelChips.js"
+import { preprocessMarkdownBody } from "./preprocessMarkdown.js"
 import { centerCell, Divider, Filler, fitCell, PaddedRow, PlainLine, TextLine, trimCell } from "./primitives.js"
 import { SubjectMetaLine } from "./SubjectMetaLine.js"
 
 const inlinePalette = (): InlinePalette => ({ text: colors.text, inlineCode: colors.inlineCode, link: colors.link, count: colors.count })
-
-// Pixel-column conversion accounts for the body box's paddingLeft={1}.
-const BODY_PADDING_LEFT = 1
 
 interface PreviewLine {
 	readonly segments: readonly CommentSegment[]
@@ -490,36 +487,14 @@ export const getDetailHeaderHeight = (
 	return computeDetailHeaderLayout(pullRequest, paneWidth, showChecks).headerHeight
 }
 
-export const getDetailBodyHeight = (pullRequest: PullRequestItem | null, contentWidth: number, bodyLines = DETAIL_BODY_LINES) => {
-	if (!pullRequest) return bodyLines
-	if (!pullRequest.detailLoaded) return bodyLines
-	return bodyPreview(pullRequest.body, contentWidth, bodyLines).length
-}
-
-export const getScrollableDetailBodyHeight = (pullRequest: PullRequestItem | null, contentWidth: number) => {
-	return getDetailBodyHeight(pullRequest, contentWidth, DETAIL_BODY_SCROLL_LIMIT)
-}
-
+// The native <markdown> renderer owns body layout now, so callers can no longer
+// precompute body height. Detail panes flex inside their scrollbox; placeholder
+// pane height is the only thing we still derive on the React side.
 export const getDetailsPaneHeight = ({
-	pullRequest,
-	contentWidth,
 	bodyLines = DETAIL_BODY_LINES,
-	paneWidth = contentWidth + 2,
-	showChecks = false,
-	comments = [],
-	commentsStatus = "idle",
 }: {
-	pullRequest: PullRequestItem | null
-	contentWidth: number
 	bodyLines?: number
-	paneWidth?: number
-	showChecks?: boolean
-	comments?: readonly PullRequestComment[]
-	commentsStatus?: DetailCommentsStatus
-}) =>
-	pullRequest
-		? getDetailHeaderHeight(pullRequest, paneWidth, showChecks, comments, commentsStatus) + getDetailBodyHeight(pullRequest, contentWidth, bodyLines)
-		: bodyLines + DETAIL_PLACEHOLDER_ROWS + 1
+} = {}) => bodyLines + DETAIL_PLACEHOLDER_ROWS + 1
 
 export const DetailHeader = ({
 	pullRequest,
@@ -588,37 +563,15 @@ export const DetailBody = ({
 	pullRequest,
 	contentWidth,
 	bodyLines = DETAIL_BODY_LINES,
-	bodyLineLimit = bodyLines,
 	loadingIndicator,
-	themeId,
-	themeGeneration,
-	onLinkOpen,
+	syntaxStyle,
 }: {
 	pullRequest: PullRequestItem
 	contentWidth: number
 	bodyLines?: number
-	bodyLineLimit?: number
 	loadingIndicator: string
-	themeId: ThemeId
-	themeGeneration: number
-	onLinkOpen?: (url: string) => void
+	syntaxStyle: SyntaxStyle
 }) => {
-	const renderer = useRenderer()
-	const [hoveredUrl, setHoveredUrl] = useState<string | null>(null)
-
-	const previewLines = useMemo(
-		() => bodyPreview(pullRequest.body, contentWidth, bodyLineLimit, { issueReferenceRepository: pullRequest.repository }),
-		[pullRequest, contentWidth, bodyLineLimit, themeId, themeGeneration],
-	)
-
-	const urlPositions = useMemo(() => collectUrlPositions(previewLines), [previewLines])
-
-	useEffect(() => {
-		if (hoveredUrl === null) return
-		renderer.setMousePointer("pointer")
-		return () => renderer.setMousePointer("default")
-	}, [hoveredUrl, renderer])
-
 	if (!pullRequest.detailLoaded) {
 		const topRows = Math.max(0, Math.floor((bodyLines - 1) / 2))
 		const bottomRows = Math.max(0, bodyLines - topRows - 1)
@@ -631,35 +584,19 @@ export const DetailBody = ({
 		)
 	}
 
-	const handleMouseMove = function (this: BoxRenderable, event: MouseEvent) {
-		if (urlPositions.length === 0) return
-		const localX = event.x - this.x - BODY_PADDING_LEFT
-		const localY = event.y - this.y
-		const next = findUrlAt(urlPositions, localY, localX)
-		if (next !== hoveredUrl) setHoveredUrl(next)
-	}
+	const body = useMemo(() => preprocessMarkdownBody(pullRequest.body, { repository: pullRequest.repository }).trim(), [pullRequest.body, pullRequest.repository])
 
-	const handleMouseOut = () => {
-		if (hoveredUrl !== null) setHoveredUrl(null)
-	}
-
-	const handleMouseDown = function (this: BoxRenderable, event: MouseEvent) {
-		if (!onLinkOpen || event.button !== 0) return
-		const localX = event.x - this.x - BODY_PADDING_LEFT
-		const localY = event.y - this.y
-		const url = findUrlAt(urlPositions, localY, localX)
-		if (url === null) return
-		event.stopPropagation()
-		onLinkOpen(url)
+	if (body.length === 0) {
+		return (
+			<box flexDirection="column" paddingLeft={1} paddingRight={1}>
+				<PlainLine text="No description." fg={colors.muted} />
+			</box>
+		)
 	}
 
 	return (
-		<box flexDirection="column" height={previewLines.length} onMouseMove={handleMouseMove} onMouseOut={handleMouseOut} onMouseDown={handleMouseDown}>
-			{previewLines.map((line, index) => (
-				<PaddedRow key={`${pullRequest.url}-${index}`}>
-					<CommentSegmentsLine segments={line.segments} hoveredUrl={hoveredUrl} />
-				</PaddedRow>
-			))}
+		<box flexDirection="column" paddingLeft={1} paddingRight={1}>
+			<markdown content={body} syntaxStyle={syntaxStyle} fg={colors.text} flexShrink={0} />
 		</box>
 	)
 }
@@ -714,60 +651,18 @@ export const LoadingPane = ({ content, width, height }: { content: DetailPlaceho
 }
 
 export const DetailsPane = ({
-	pullRequest,
-	contentWidth,
 	bodyLines = DETAIL_BODY_LINES,
-	bodyLineLimit = bodyLines,
-	paneWidth = contentWidth + 2,
-	showChecks = false,
-	comments = [],
-	commentsStatus = "idle",
+	paneWidth,
 	placeholderContent,
-	loadingIndicator,
-	themeId,
-	themeGeneration,
-	onLinkOpen,
 }: {
-	pullRequest: PullRequestItem | null
-	contentWidth: number
 	bodyLines?: number
-	bodyLineLimit?: number
-	paneWidth?: number
-	showChecks?: boolean
-	comments?: readonly PullRequestComment[]
-	commentsStatus?: DetailCommentsStatus
+	paneWidth: number
 	placeholderContent: DetailPlaceholderContent
-	loadingIndicator: string
-	themeId: ThemeId
-	themeGeneration: number
-	onLinkOpen?: (url: string) => void
-}) => {
-	const contentHeight = getDetailsPaneHeight({ pullRequest, contentWidth, bodyLines: bodyLineLimit, paneWidth, showChecks, comments, commentsStatus })
-
-	return (
-		<box flexDirection="column" height={contentHeight}>
-			{pullRequest ? (
-				<>
-					<DetailHeader pullRequest={pullRequest} contentWidth={contentWidth} paneWidth={paneWidth} showChecks={showChecks} comments={comments} commentsStatus={commentsStatus} />
-					<DetailBody
-						pullRequest={pullRequest}
-						contentWidth={contentWidth}
-						bodyLines={bodyLines}
-						bodyLineLimit={bodyLineLimit}
-						loadingIndicator={loadingIndicator}
-						themeId={themeId}
-						themeGeneration={themeGeneration}
-						{...(onLinkOpen ? { onLinkOpen } : {})}
-					/>
-				</>
-			) : (
-				<>
-					<DetailPlaceholder content={placeholderContent} paneWidth={paneWidth} />
-					<box flexDirection="column" paddingLeft={1} paddingRight={1}>
-						<Filler rows={bodyLines} prefix="empty" />
-					</box>
-				</>
-			)}
+}) => (
+	<box flexDirection="column" height={getDetailsPaneHeight({ bodyLines })}>
+		<DetailPlaceholder content={placeholderContent} paneWidth={paneWidth} />
+		<box flexDirection="column" paddingLeft={1} paddingRight={1}>
+			<Filler rows={bodyLines} prefix="empty" />
 		</box>
-	)
-}
+	</box>
+)

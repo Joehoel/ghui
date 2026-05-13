@@ -1,18 +1,10 @@
+import { TextAttributes, type ScrollBoxRenderable, type SyntaxStyle } from "@opentui/core"
 import { useEffect, useMemo, useRef } from "react"
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import type { PullRequestComment } from "../domain.js"
 import { colors } from "./colors.js"
-import {
-	commentBodyRows,
-	commentCountText,
-	commentMetaSegments,
-	CommentSegmentsLine,
-	QUOTE_HEADER_RE,
-	stripQuoteHeader,
-	type CommentDisplayLine,
-	type CommentSegment,
-} from "./comments.js"
+import { COMMENT_BODY_INDENT, commentCountText, commentMetaSegments, CommentSegmentsLine, QUOTE_HEADER_RE, stripQuoteHeader, type CommentSegment } from "./comments.js"
 import { truncateConversationPath } from "./DetailsPane.js"
+import { preprocessMarkdownBody } from "./preprocessMarkdown.js"
 import { centerCell, Divider, Filler, PaddedRow, PlainLine, TextLine } from "./primitives.js"
 import { shortRepoName } from "./pullRequests.js"
 
@@ -31,9 +23,8 @@ const REPLY_INDENT_COLS = 4
 interface CommentBlock {
 	readonly key: string
 	readonly comment: PullRequestComment | null
-	readonly meta: CommentDisplayLine
-	readonly body: readonly CommentDisplayLine[]
-	readonly height: number
+	readonly metaSegments: readonly CommentSegment[]
+	readonly body: string
 	readonly indent: number
 	readonly isPlaceholder: boolean
 }
@@ -132,38 +123,31 @@ export const orderCommentsForDisplay = (comments: readonly PullRequestComment[])
 	return ordered
 }
 
-const buildBlocks = (ordered: readonly OrderedComment[], width: number): readonly CommentBlock[] =>
+const buildBlocks = (ordered: readonly OrderedComment[], width: number, repository: string | null): readonly CommentBlock[] =>
 	ordered.map(({ comment, indent }) => {
 		const usableWidth = Math.max(8, width - indent * REPLY_INDENT_COLS)
 		// Don't repeat the file path for replies — the thread root carries it.
 		const groups = indent > 0 ? [] : reviewContextGroups(comment, usableWidth)
 		const marker = indent > 0 ? { text: "↳", fg: colors.muted } : undefined
-		const meta: CommentDisplayLine = { key: `${comment.id}:meta`, segments: commentMetaSegments({ item: comment, groups, marker }) }
 		// When nested, the parent is right above — the quote header becomes noise.
-		const renderedBody = indent > 0 && comment._tag === "comment" ? stripQuoteHeader(comment.body) : comment.body
-		const body = commentBodyRows({ keyPrefix: comment.id, body: renderedBody, width: usableWidth })
-		// Reserve 1 spacer line between blocks for breathing room.
-		return { key: comment.id, comment, meta, body, height: 1 + body.length + 1, indent, isPlaceholder: false }
+		const rawBody = indent > 0 && comment._tag === "comment" ? stripQuoteHeader(comment.body) : comment.body
+		return {
+			key: comment.id,
+			comment,
+			metaSegments: commentMetaSegments({ item: comment, groups, marker }),
+			body: preprocessMarkdownBody(rawBody, { repository }),
+			indent,
+			isPlaceholder: false,
+		}
 	})
 
 const placeholderBlock: CommentBlock = {
 	key: PLACEHOLDER_KEY,
 	comment: null,
-	meta: { key: `${PLACEHOLDER_KEY}:meta`, segments: [] },
-	body: [],
-	height: 1,
+	metaSegments: [],
+	body: "",
 	indent: 0,
 	isPlaceholder: true,
-}
-
-const blockOffsets = (blocks: readonly CommentBlock[]): readonly number[] => {
-	const offsets: number[] = []
-	let cursor = 0
-	for (const block of blocks) {
-		offsets.push(cursor)
-		cursor += block.height
-	}
-	return offsets
 }
 
 const withReplyIndent = (segments: readonly CommentSegment[], indent: number): readonly CommentSegment[] =>
@@ -179,7 +163,7 @@ export const CommentsPane = ({
 	paneWidth,
 	height,
 	loadingIndicator,
-	themeGeneration,
+	syntaxStyle,
 }: {
 	item: { readonly repository: string; readonly number: number }
 	comments: readonly PullRequestComment[]
@@ -190,11 +174,10 @@ export const CommentsPane = ({
 	paneWidth: number
 	height: number
 	loadingIndicator: string
-	themeGeneration: number
+	syntaxStyle: SyntaxStyle
 }) => {
-	const realBlocks = useMemo(() => buildBlocks(orderedComments, contentWidth), [orderedComments, contentWidth, themeGeneration])
+	const realBlocks = useMemo(() => buildBlocks(orderedComments, contentWidth, item.repository), [orderedComments, contentWidth, item.repository])
 	const blocks = useMemo<readonly CommentBlock[]>(() => [...realBlocks, placeholderBlock], [realBlocks])
-	const offsets = useMemo(() => blockOffsets(blocks), [blocks])
 	const scrollboxRef = useRef<ScrollBoxRenderable | null>(null)
 	const safeIndex = Math.max(0, Math.min(selectedIndex, blocks.length - 1))
 
@@ -212,38 +195,39 @@ export const CommentsPane = ({
 	const bodyHeight = Math.max(1, height - 2)
 
 	const showLoading = status !== "ready"
-	const blockRows = blocks.reduce((total, block) => total + block.height, 0)
-	const commentsNeedScroll = !showLoading && blockRows > bodyHeight
 
 	useEffect(() => {
-		if (!commentsNeedScroll) return
+		if (showLoading) return
 		const scrollbox = scrollboxRef.current
 		if (!scrollbox) return
-		const blockTop = offsets[safeIndex] ?? 0
-		const blockBottom = blockTop + (blocks[safeIndex]?.height ?? 1)
-		const viewportTop = scrollbox.scrollTop
-		const viewportBottom = viewportTop + bodyHeight
-		if (blockTop < viewportTop) scrollbox.scrollTo({ x: 0, y: blockTop })
-		else if (blockBottom > viewportBottom) scrollbox.scrollTo({ x: 0, y: Math.max(0, blockBottom - bodyHeight) })
-	}, [safeIndex, blocks, offsets, bodyHeight, commentsNeedScroll])
+		const selected = blocks[safeIndex]
+		if (!selected) return
+		scrollbox.scrollChildIntoView(selected.key)
+	}, [safeIndex, blocks, showLoading])
 
 	const renderedBlocks = blocks.map((block, index) => {
 		const isSelected = index === safeIndex
 		if (block.isPlaceholder) {
 			return (
-				<TextLine key={block.key}>
-					<span fg={isSelected ? colors.accent : colors.muted} attributes={isSelected ? TextAttributes.BOLD : 0}>
-						+ Add new comment
-					</span>
-				</TextLine>
+				<box key={block.key} id={block.key} flexDirection="column">
+					<TextLine>
+						<span fg={isSelected ? colors.accent : colors.muted} attributes={isSelected ? TextAttributes.BOLD : 0}>
+							+ Add new comment
+						</span>
+					</TextLine>
+				</box>
 			)
 		}
+		const bodyIndent = block.indent * REPLY_INDENT_COLS + COMMENT_BODY_INDENT.length
+		const trimmedBody = block.body.trim()
 		return (
-			<box key={block.key} flexDirection="column">
-				<CommentSegmentsLine segments={withReplyIndent(block.meta.segments, block.indent)} selected={isSelected} />
-				{block.body.map((line) => (
-					<CommentSegmentsLine key={line.key} segments={withReplyIndent(line.segments, block.indent)} />
-				))}
+			<box key={block.key} id={block.key} flexDirection="column">
+				<CommentSegmentsLine segments={withReplyIndent(block.metaSegments, block.indent)} selected={isSelected} />
+				{trimmedBody.length > 0 ? (
+					<box flexDirection="column" paddingLeft={bodyIndent}>
+						<markdown content={trimmedBody} syntaxStyle={syntaxStyle} fg={colors.text} flexShrink={0} />
+					</box>
+				) : null}
 				<PlainLine text="" fg={colors.muted} />
 			</box>
 		)
@@ -268,11 +252,6 @@ export const CommentsPane = ({
 						<PlainLine text={centerCell(`${loadingIndicator} Loading comments`, contentWidth)} fg={colors.muted} />
 						<Filler rows={Math.max(0, Math.ceil((bodyHeight - 1) / 2))} prefix="loading-bottom" />
 					</>
-				) : !commentsNeedScroll ? (
-					<box flexGrow={1} flexDirection="column">
-						{renderedBlocks}
-						<Filler rows={Math.max(0, bodyHeight - blockRows)} prefix="comments-pad" />
-					</box>
 				) : (
 					<scrollbox ref={scrollboxRef} focusable={false} flexGrow={1} verticalScrollbarOptions={{ visible: true }}>
 						{renderedBlocks}
