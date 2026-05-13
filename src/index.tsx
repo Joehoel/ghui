@@ -4,7 +4,10 @@ import { addDefaultParsers, createCliRenderer } from "@opentui/core"
 import { createRoot, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { Effect } from "effect"
 import { appendFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { dirname, resolve } from "node:path"
 import { useEffect, useState } from "react"
+import ghuiMarkdownHighlights from "./assets/markdown-highlights.scm" with { type: "file" }
 import { errorMessage } from "./errors.js"
 import { createSystemThemeReloader, type SystemThemeReloadEvent } from "./systemThemeReload.js"
 import { loadStoredSystemThemeAutoReload } from "./themeStore.js"
@@ -14,6 +17,11 @@ import { SPINNER_INTERVAL_MS } from "./ui/spinner.js"
 
 process.env.OTUI_USE_ALTERNATE_SCREEN = "true"
 
+// Resolve opentui's own markdown assets (wasm + injection query) so we can
+// reuse them while overriding only the highlights file.
+const opentuiPackageRoot = dirname(createRequire(import.meta.url).resolve("@opentui/core"))
+const opentuiMarkdownAssets = resolve(opentuiPackageRoot, "assets", "markdown")
+
 const addGhUiParsers = () =>
 	addDefaultParsers([
 		{
@@ -22,6 +30,35 @@ const addGhUiParsers = () =>
 			wasm: "https://github.com/tree-sitter/tree-sitter-bash/releases/download/v0.25.1/tree-sitter-bash.wasm",
 			queries: {
 				highlights: ["https://raw.githubusercontent.com/tree-sitter/tree-sitter-bash/v0.25.1/queries/highlights.scm"],
+			},
+		},
+		// Override the bundled markdown parser with our patched highlights:
+		// list markers → •, task markers → ☐/☑. The wasm and injections.scm
+		// stay opentui's; only the highlight queries change.
+		{
+			filetype: "markdown",
+			wasm: resolve(opentuiMarkdownAssets, "tree-sitter-markdown.wasm"),
+			queries: {
+				highlights: [ghuiMarkdownHighlights],
+				injections: [resolve(opentuiMarkdownAssets, "injections.scm")],
+			},
+			injectionMapping: {
+				nodeTypes: {
+					inline: "markdown_inline",
+					pipe_table_cell: "markdown_inline",
+				},
+				infoStringMap: {
+					javascript: "javascript",
+					js: "javascript",
+					jsx: "javascript",
+					javascriptreact: "javascript",
+					typescript: "typescript",
+					ts: "typescript",
+					tsx: "typescript",
+					typescriptreact: "typescript",
+					markdown: "markdown",
+					md: "markdown",
+				},
 			},
 		},
 	])
